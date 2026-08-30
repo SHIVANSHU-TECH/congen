@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: 'Inter', var(--font-sans);
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+}
+
+@layer base {
+  * {
+    border-color: theme('colors.line');
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-ink-950 text-white/90 font-sans antialiased;
+    background-image:
+      radial-gradient(60rem 40rem at 78% -8%, rgba(124, 77, 255, 0.14), transparent 60%),
+      radial-gradient(50rem 35rem at 8% 4%, rgba(255, 210, 76, 0.06), transparent 55%),
+      radial-gradient(40rem 40rem at 50% 120%, rgba(124, 77, 255, 0.08), transparent 60%);
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+
+  ::selection {
+    background: rgba(124, 77, 255, 0.35);
+    color: #fff;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-display tracking-tight text-white;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent-400/70 ring-offset-2 ring-offset-ink-950;
+  }
+
+  /* Slimmer, darker scrollbars to match the cinematic canvas */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.18);
+    background-clip: content-box;
+  }
+}
+
+@layer components {
+  /* Glassmorphism surface used across cards, headers, dialogs */
+  .glass {
+    @apply bg-white/[0.03] backdrop-blur-xl border border-line;
+  }
+  .glass-strong {
+    @apply bg-ink-800/70 backdrop-blur-2xl border border-line-strong;
+  }
+
+  .text-gradient {
+    @apply bg-accent-gradient bg-clip-text text-transparent;
+  }
+
+  /* Faint hairline separator */
+  .hairline {
+    @apply h-px w-full bg-gradient-to-r from-transparent via-line-strong to-transparent;
+  }
+
+  .card-grid-bg {
+    background-size: 28px 28px;
+    @apply bg-grid-faint;
+  }
+}
+
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  /* Vertical reel framing helper */
+  .aspect-reel {
+    aspect-ratio: 9 / 16;
+  }
+}

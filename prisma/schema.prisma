@@ -1,0 +1,292 @@
+// ConGen data model — the persistence layer behind the human-in-the-loop
+// reel pipeline. Enum *values* mirror packages/shared/src/enums.ts exactly
+// (that Zod layer is the single source of truth; these DB enums are a
+// DB-level guard on the stable lifecycle fields). Creative vocab that changes
+// more often (visual_type, motion, sfx, ...) is stored as String and validated
+// by @congen/shared before it is written.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---- Enums (stable lifecycle) ---------------------------------------------
+
+enum ProjectStatus {
+  draft
+  script_review
+  assets_review
+  avatar_review
+  rendering
+  completed
+  failed
+}
+
+enum JobStatus {
+  queued
+  processing
+  completed
+  failed
+  cancelled
+}
+
+enum RenderTier {
+  standard
+  premium
+}
+
+enum GenerationType {
+  script
+  scene_plan
+  asset_search
+  caption_emphasis
+  avatar
+  render
+}
+
+// ---- Core -----------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  creditBalance    CreditBalance?
+  projects         Project[]
+  generationEvents GenerationEvent[]
+
+  @@map("users")
+}
+
+/// Configurable credit wallet. Balance is mutated transactionally by the
+/// CreditService (reserve/consume/release). Never edited directly.
+model CreditBalance {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  balance   Int      @default(0)
+  /// Credits reserved by in-flight renders (not yet consumed).
+  reserved  Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("credit_balances")
+}
+
+/// A reel project. Carries the whole human-in-the-loop workflow: the brief,
+/// the generated script + scene plan (validated JSON snapshots), and the
+/// relational children used by the render worker.
+model Project {
+  id     String        @id @default(cuid())
+  userId String
+  title  String
+  status ProjectStatus @default(draft)
+
+  /// The creative brief (validated against @congen/shared Brief).
+  brief Json
+
+  captionStyle String     @default("pill")
+  renderTier   RenderTier @default(standard)
+
+  /// HeyGen overrides (fall back to env defaults when null).
+  avatarId String?
+  voiceId  String?
+
+  /// Latest validated ScenePlan JSON (source of truth for a render). The
+  /// normalized `scenes` rows below are derived from this for querying/editing.
+  scenePlan Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scripts       Script[]
+  scenes        Scene[]
+  assets        Asset[]
+  avatarRenders AvatarRender[]
+  renderJobs    RenderJob[]
+  events        GenerationEvent[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("projects")
+}
+
+/// A generated script version. Kept append-only so regenerate/edit history is
+/// preserved (highest `version` is current).
+model Script {
+  id                       String   @id @default(cuid())
+  projectId                String
+  version                  Int      @default(1)
+  title                    String
+  hook                     String
+  body                     String
+  cta                      String
+  estimatedDurationSeconds Float
+  wordCount                Int
+  createdAt                DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, version])
+  @@index([projectId])
+  @@map("scripts")
+}
+
+/// Normalized scene rows derived from the ScenePlan. Enables per-scene editing
+/// and per-scene asset attachment without rewriting the whole JSON each time.
+model Scene {
+  id        String @id @default(cuid())
+  projectId String
+  /// 1-based scene id within the plan (matches ScenePlan.scenes[].id).
+  sceneId   Int
+
+  start     Float
+  end       Float
+  narration String
+
+  /// Creative vocab — validated by @congen/shared, stored as String.
+  visualType      String
+  visualPrompt    String
+  assetQuery      String?
+  caption         String
+  /// CaptionEmphasis[] snapshot.
+  captionEmphasis Json    @default("[]")
+  layout          String  @default("auto")
+  motion          String  @default("none")
+  sfx             String  @default("none")
+  bgmMood         String  @default("neutral")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assets  Asset[]
+
+  @@unique([projectId, sceneId])
+  @@index([projectId])
+  @@map("scenes")
+}
+
+/// A sourced/generated media asset attached to a scene.
+model Asset {
+  id         String  @id @default(cuid())
+  projectId  String
+  sceneRowId String?
+  /// The plan scene id this asset serves (denormalized for the worker payload).
+  sceneId    Int?
+
+  source      String // AssetSource
+  kind        String // AssetKind
+  orientation String // AssetOrientation
+
+  sourceUrl       String
+  storageKey      String?
+  width           Int
+  height          Int
+  durationSeconds Float?
+  score           Float   @default(0)
+  attribution     Json?
+
+  /// True once the user approves this asset for the scene at assets_review.
+  selected  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  scene   Scene?  @relation(fields: [sceneRowId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([sceneRowId])
+  @@map("assets")
+}
+
+/// A HeyGen avatar render for the project (poll-based; cached by providerJobId).
+model AvatarRender {
+  id              String    @id @default(cuid())
+  projectId       String
+  provider        String    @default("heygen")
+  providerJobId   String
+  status          JobStatus @default(queued)
+  storageKey      String?
+  durationSeconds Float?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerJobId])
+  @@index([projectId])
+  @@map("avatar_renders")
+}
+
+/// A render job (mirrors the BullMQ job). Progress is stage-based, never a
+/// fabricated percentage.
+model RenderJob {
+  id        String     @id @default(cuid())
+  projectId String
+  tier      RenderTier @default(standard)
+  status    JobStatus  @default(queued)
+
+  /// Current RenderStage (String; ordered set lives in @congen/shared).
+  stage         String?
+  stageProgress Float   @default(0)
+  message       String?
+
+  outputKey     String?
+  thumbnailKey  String?
+  qualityReport Json?
+  error         String?
+
+  /// Credits reserved for this job (released on failure/cancel, consumed on done).
+  creditsReserved Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([status])
+  @@map("render_jobs")
+}
+
+/// Reusable creative preset the user can start a brief from.
+model Template {
+  id           String   @id @default(cuid())
+  name         String
+  description  String?
+  contentStyle String
+  tone         String
+  captionStyle String   @default("pill")
+  config       Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  @@map("templates")
+}
+
+/// Audit trail of every AI generation call — model, prompt version, token
+/// usage and cost. Powers cost accounting and prompt A/B analysis.
+model GenerationEvent {
+  id            String         @id @default(cuid())
+  userId        String
+  projectId     String?
+  type          GenerationType
+  model         String
+  promptVersion String
+  inputTokens   Int            @default(0)
+  outputTokens  Int            @default(0)
+  costUsd       Float          @default(0)
+  meta          Json?
+  createdAt     DateTime       @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([projectId])
+  @@map("generation_events")
+}

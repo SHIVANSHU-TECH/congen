@@ -1,0 +1,37 @@
+{
+  "name": "congen",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ConGen — AI short-form reel generation SaaS (topic → Instagram-ready reel, zero manual editing)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace @congen/shared && npm run build --workspace @congen/api && npm run build --workspace @congen/web",
+    "build:shared": "npm run build --workspace @congen/shared",
+    "dev": "concurrently -n api,web -c blue,magenta \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "npm run start:dev --workspace @congen/api",
+    "dev:web": "npm run dev --workspace @congen/web",
+    "prisma:generate": "prisma generate --schema prisma/schema.prisma",
+    "prisma:migrate": "prisma migrate dev --schema prisma/schema.prisma",
+    "prisma:studio": "prisma studio --schema prisma/schema.prisma",
+    "prisma:seed": "tsx prisma/seed.ts",
+    "infra:up": "docker compose -f docker/docker-compose.yml up -d postgres redis",
+    "infra:down": "docker compose -f docker/docker-compose.yml down",
+    "test": "npm run test --workspace @congen/shared && npm run test --workspace @congen/api",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "prisma": "^6.2.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3"
+  }
+}
