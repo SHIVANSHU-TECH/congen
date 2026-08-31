@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import Anthropic from '@anthropic-ai/sdk';
 import type { GenerationType } from '@prisma/client';
-import type { ZodType } from 'zod';
+import type { ZodType, ZodTypeDef } from 'zod';
 import { ZodError } from 'zod';
 import { EnvService } from '../config/env.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ProviderConnectionService } from '../connections/provider-connection.service.js';
 
 export interface StructuredCallArgs<T> {
   /** GenerationEvent.type (audit + cost accounting). */
@@ -13,8 +14,12 @@ export interface StructuredCallArgs<T> {
   promptVersion: string;
   system: string;
   user: string;
-  /** The @congen/shared (or local) schema the response MUST satisfy. */
-  schema: ZodType<T>;
+  /**
+   * The @congen/shared (or local) schema the response MUST satisfy.
+   * Input is `any` so schemas built from ZodEffects/defaults (whose input
+   * type differs from their output type) are accepted.
+   */
+  schema: ZodType<T, ZodTypeDef, any>;
   userId: string;
   projectId?: string | undefined;
   maxTokens?: number;
@@ -35,25 +40,27 @@ const DEFAULT_MAX_TOKENS = 4096;
 @Injectable()
 export class AnthropicService {
   private readonly logger = new Logger(AnthropicService.name);
-  private readonly client: Anthropic;
-  private readonly model: string;
 
   constructor(
     private readonly env: EnvService,
     private readonly prisma: PrismaService,
-  ) {
-    this.client = new Anthropic({ apiKey: env.anthropicApiKey });
-    this.model = env.anthropicModel;
-  }
+    private readonly connections: ProviderConnectionService,
+  ) {}
 
   async generateStructured<T>(args: StructuredCallArgs<T>): Promise<T> {
     const maxTokens = args.maxTokens ?? DEFAULT_MAX_TOKENS;
+    // Resolve the per-user Claude credential (BYO key, or managed fallback).
+    // Usage is billed to the credential owner — never a shared platform key
+    // unless the managed tier is explicitly configured.
+    const auth = await this.connections.resolveClaudeAuth(args.userId);
+    const client = new Anthropic({ apiKey: auth.apiKey });
+    const model = auth.model;
     let inputTokens = 0;
     let outputTokens = 0;
 
     const call = async (userContent: string): Promise<string> => {
-      const res = await this.client.messages.create({
-        model: this.model,
+      const res = await client.messages.create({
+        model,
         max_tokens: maxTokens,
         system: args.system,
         messages: [{ role: 'user', content: userContent }],
@@ -95,7 +102,7 @@ export class AnthropicService {
           .join('; ')}`,
       );
     } finally {
-      await this.recordEvent(args, inputTokens, outputTokens, validationError);
+      await this.recordEvent(args, model, inputTokens, outputTokens, validationError);
     }
   }
 
@@ -167,6 +174,7 @@ export class AnthropicService {
 
   private async recordEvent<T>(
     args: StructuredCallArgs<T>,
+    model: string,
     inputTokens: number,
     outputTokens: number,
     error: ZodError | Error | null,
@@ -177,7 +185,7 @@ export class AnthropicService {
           userId: args.userId,
           projectId: args.projectId ?? null,
           type: args.type,
-          model: this.model,
+          model,
           promptVersion: args.promptVersion,
           inputTokens,
           outputTokens,

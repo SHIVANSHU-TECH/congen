@@ -5,7 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import IORedis, { type Redis } from 'ioredis';
+import { Redis } from 'ioredis';
 import { QUEUE, type RenderJobPayload } from '@congen/shared';
 import { EnvService } from '../config/env.service.js';
 
@@ -24,7 +24,7 @@ export class QueueService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     // maxRetriesPerRequest must be null for BullMQ's blocking connections.
-    this.connection = new IORedis(this.env.redisUrl, {
+    this.connection = new Redis(this.env.redisUrl, {
       maxRetriesPerRequest: null,
       enableReadyCheck: false,
     });

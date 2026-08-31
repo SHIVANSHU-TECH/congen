@@ -48,6 +48,38 @@ enum GenerationType {
   render
 }
 
+// ---- Provider connections (user-connected AI accounts) --------------------
+// See docs/architecture-pivot-connected-accounts.md. Claude uses per-user
+// API keys (subscription OAuth is prohibited for hosted SaaS); HeyGen uses
+// Remote MCP + OAuth. Secrets are stored ONLY as encrypted references — never
+// plaintext, never sent to the browser.
+
+enum ProviderKind {
+  claude
+  heygen
+}
+
+/// How a connection authenticates. Only `api` (Claude BYO key), `managed`
+/// (platform key + our credits) and `mcp` (HeyGen OAuth) are enabled in V1.
+/// `oauth`/`agent_sdk` are reserved but intentionally NOT offered for Claude.
+enum AuthMode {
+  api
+  managed
+  mcp
+  oauth
+  agent_sdk
+}
+
+enum ConnectionStatus {
+  not_connected
+  connecting
+  connected
+  expired
+  reauth_required
+  error
+  disconnected
+}
+
 // ---- Core -----------------------------------------------------------------
 
 model User {
@@ -61,6 +93,7 @@ model User {
   creditBalance    CreditBalance?
   projects         Project[]
   generationEvents GenerationEvent[]
+  connections      ProviderConnection[]
 
   @@map("users")
 }
@@ -252,6 +285,42 @@ model RenderJob {
   @@index([projectId])
   @@index([status])
   @@map("render_jobs")
+}
+
+/// A user-connected AI provider account. One row per (user, provider). The
+/// encrypted credential lives in `encryptedCredential` (AES-256-GCM ciphertext
+/// bundle produced by the packages/providers credential store) — never
+/// plaintext, never returned to the client. `metadata` holds only non-secret
+/// display data (plan name, default avatar/voice, granted scopes, last error).
+model ProviderConnection {
+  id       String           @id @default(cuid())
+  userId   String
+  provider ProviderKind
+  authMode AuthMode
+  status   ConnectionStatus @default(not_connected)
+
+  /// Opaque AES-256-GCM ciphertext bundle (iv:tag:data, base64). Nullable so a
+  /// row can exist in `connecting`/`error` before a credential is stored.
+  encryptedCredential String?
+
+  /// Provider-side account id (e.g. HeyGen user id from get_current_user), for
+  /// display + reconciliation. Not a secret.
+  providerAccountId String?
+
+  /// Non-secret display metadata (plan, defaults, scopes, last error code).
+  metadata Json?
+
+  /// When the stored credential/token expires (OAuth). Drives `expired` status.
+  expiresAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("provider_connections")
 }
 
 /// Reusable creative preset the user can start a brief from.

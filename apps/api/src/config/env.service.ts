@@ -19,21 +19,40 @@ export class EnvService {
     return this.get('NODE_ENV');
   }
 
-  get anthropicApiKey(): string {
-    return this.get('ANTHROPIC_API_KEY');
+  /** 32-byte envelope key material for per-user credential encryption. */
+  get credEncKey(): string {
+    return this.get('CRED_ENC_KEY');
+  }
+
+  /** Platform-billed Claude key for the managed tier; undefined ⇒ BYO-only. */
+  get anthropicManagedApiKey(): string | undefined {
+    return this.get('ANTHROPIC_MANAGED_API_KEY');
   }
   get anthropicModel(): string {
     return this.get('ANTHROPIC_MODEL');
   }
 
-  get heygenApiKey(): string {
-    return this.get('HEYGEN_API_KEY');
+  get heygenMcpEndpoint(): string {
+    return this.get('HEYGEN_MCP_ENDPOINT');
   }
-  get heygenDefaultAvatarId(): string {
-    return this.get('HEYGEN_DEFAULT_AVATAR_ID');
+  get heygenOAuthClientId(): string | undefined {
+    return this.get('HEYGEN_OAUTH_CLIENT_ID');
   }
-  get heygenDefaultVoiceId(): string {
-    return this.get('HEYGEN_DEFAULT_VOICE_ID');
+  get heygenOAuthClientSecret(): string | undefined {
+    return this.get('HEYGEN_OAUTH_CLIENT_SECRET');
+  }
+  get heygenOAuthRedirectUri(): string | undefined {
+    return this.get('HEYGEN_OAUTH_REDIRECT_URI');
+  }
+  /** True only when HeyGen OAuth is fully configured (client id + redirect). */
+  get heygenOAuthConfigured(): boolean {
+    return Boolean(this.heygenOAuthClientId && this.heygenOAuthRedirectUri);
+  }
+  get allowStubs(): boolean {
+    return this.get('CONGEN_ALLOW_STUBS') === '1';
+  }
+  get heygenStubSampleVideoUrl(): string | undefined {
+    return this.get('HEYGEN_STUB_SAMPLE_VIDEO_URL');
   }
 
   get pexelsApiKey(): string {
